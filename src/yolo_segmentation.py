@@ -25,7 +25,7 @@ def yoloseg(img, um_per_pixel = None):
             area_px2 = len(xs)
             width_px = xs.max() - xs.min() + 1
             height_px = ys.max() - ys.min() + 1
-            aspect_ratio = max(width_px, height_px) / min(width_px, height_px)
+            aspect_ratio = round(width_px/height_px, 2)
             equiv_diameter_px = 2 * math.sqrt(area_px2 / math.pi)
 
             row = {

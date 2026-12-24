@@ -14,7 +14,7 @@ def cvseg(img, dist_ratio, light_bg=True):
     output = img.copy()
     gray = cv.cvtColor(img,cv.COLOR_BGR2GRAY)
     thresh_type = cv.THRESH_BINARY_INV if light_bg else cv.THRESH_BINARY
-    ret, thresh = cv.threshold(gray,0,255,cv.THRESH_BINARY_INV+cv.THRESH_OTSU)
+    ret, thresh = cv.threshold(gray, 0, 255, thresh_type + cv.THRESH_OTSU)
     '''
     Now we need to remove any small white noises in the image. 
     For that we can use morphological opening.
@@ -23,6 +23,16 @@ def cvseg(img, dist_ratio, light_bg=True):
     kernel = np.ones((3,3),np.uint8)
     opening = cv.morphologyEx(thresh,cv.MORPH_OPEN,kernel, iterations = 2)
 
+    '''When a bright object has a small black pinhole or glare reflection inside it after thresholding, 
+    cv.distanceTransform treats that black speck as background and drops the distance value to 0 right in the middle of the particle.
+    That turns a solid disk into a "donut" shape, which usually causes Watershed to split one particle into pieces or drop its peak below dist_ratio. 
+    Filling those holes before dilation and distance transform turns each particle back into a solid white blob.'''
+
+    cs, hier = cv.findContours(opening, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE)
+    if hier is not None:
+        for c, h in zip(cs, hier[0]):
+            if h[3] != -1 and cv.contourArea(c) < 500:  # fill small holes only
+                cv.drawContours(opening, [c], -1, 255, -1)
     # sure background area
     sure_bg = cv.dilate(opening,kernel,iterations=3)
 
