@@ -2,56 +2,80 @@ import os
 import numpy as np
 import cv2 as cv
 from matplotlib import pyplot as plt
+import pandas as pd
 
 # Approximate estimate of the coins. For that, we can use the Otsu's binarization.
 '''
 Here we read the image and convert it into gray scale & then finsd the cutoff (ret)
 and then we can see the image through (imshow) and (show)
 '''
-img = cv.imread(os.path.join(os.path.dirname(__file__),'..','samples','water_coins.jpg'))
-assert img is not None, "file could not be read, check with os.path.exists()"
-gray = cv.cvtColor(img,cv.COLOR_BGR2GRAY)
-ret, thresh = cv.threshold(gray,0,255,cv.THRESH_BINARY_INV+cv.THRESH_OTSU)
-plt.imshow(thresh,cmap='gray')
+def cvseg(img, dist_ratio, light_bg=True):
+    assert img is not None, "file could not be read"
+    output = img.copy()
+    gray = cv.cvtColor(img,cv.COLOR_BGR2GRAY)
+    thresh_type = cv.THRESH_BINARY_INV if light_bg else cv.THRESH_BINARY
+    ret, thresh = cv.threshold(gray,0,255,cv.THRESH_BINARY_INV+cv.THRESH_OTSU)
+    '''
+    Now we need to remove any small white noises in the image. 
+    For that we can use morphological opening.
+    '''
+    # noise removal
+    kernel = np.ones((3,3),np.uint8)
+    opening = cv.morphologyEx(thresh,cv.MORPH_OPEN,kernel, iterations = 2)
 
+    # sure background area
+    sure_bg = cv.dilate(opening,kernel,iterations=3)
 
-'''
-Now we need to remove any small white noises in the image. 
-For that we can use morphological opening.
-'''
+    # Finding sure foreground area
+    dist_transform = cv.distanceTransform(opening,cv.DIST_L2,5)
+    ret, sure_fg = cv.threshold(dist_transform,dist_ratio*dist_transform.max(),255,0)
 
-# noise removal
-kernel = np.ones((3,3),np.uint8)
-opening = cv.morphologyEx(thresh,cv.MORPH_OPEN,kernel, iterations = 2)
+    # Finding unknown region
+    sure_fg = np.uint8(sure_fg)
+    unknown = cv.subtract(sure_bg,sure_fg)
 
-# sure background area
-sure_bg = cv.dilate(opening,kernel,iterations=3)
+    # Marker labelling
+    ret, markers = cv.connectedComponents(sure_fg)
 
-# Finding sure foreground area
-dist_transform = cv.distanceTransform(opening,cv.DIST_L2,5)
-ret, sure_fg = cv.threshold(dist_transform,0.7*dist_transform.max(),255,0)
+    # Add one to all labels so that sure background is not 0, but 1
+    markers = markers+1
 
-# Finding unknown region
-sure_fg = np.uint8(sure_fg)
-unknown = cv.subtract(sure_bg,sure_fg)
+    # Now, mark the region of unknown with zero
+    markers[unknown==255] = 0
 
-'''PRINTING THE RESULT'''
-plt.imshow(sure_fg,cmap='gray')
+    # Watershed function processes those markers to fill the regions
+    # and draws the exact boundaries between the coin shapes
+    markers = cv.watershed(img,markers)
+    # Thicken the 1-pixel watershed lines and ignore the outer image frame
+    boundary_mask = (markers == -1).astype(np.uint8)
+    boundary_mask[[0, -1], :] = 0
+    boundary_mask[:, [0, -1]] = 0
+    thick_boundary = cv.dilate(boundary_mask, kernel, iterations=1)
 
-# Marker labelling
-ret, markers = cv.connectedComponents(sure_fg)
+    output[thick_boundary == 1] = [0, 0, 255]
 
-# Add one to all labels so that sure background is not 0, but 1
-markers = markers+1
+    rows = []
+    for label in np.unique(markers):
+            if label <= 1:
+                continue
 
-# Now, mark the region of unknown with zero
-markers[unknown==255] = 0
+            mask = np.uint8(markers == label) * 255
+            area = int(cv.countNonZero(mask))
+            if area < 20:
+                continue
 
-# Watershed function processes those markers to fill the regions
-# and draws the exact boundaries between the coin shapes
-markers = cv.watershed(img,markers)
-img[markers == -1] = [0,255,0]
+            eq_diameter = float(np.sqrt(4 * area / np.pi))
+            x, y, w, h = cv.boundingRect(mask)
+            aspect_ratio = round(w / h, 2) if h > 0 else 0.0
 
-'''PRINTING THE RESULT'''
-plt.imshow(img)
-plt.show()
+            rows.append({
+                "ID": len(rows) + 1,
+                "Area (px²)": area,
+                "Eq Diameter (px)": round(eq_diameter, 2),
+                "Width (px)": w,
+                "Height (px)": h,
+                "Aspect Ratio": aspect_ratio,
+            })
+
+    df = pd.DataFrame(rows)
+    return output, df
